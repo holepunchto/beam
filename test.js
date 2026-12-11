@@ -54,6 +54,15 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function noop () {}
 
+// a child that has already exited is gone: killing it throws ESRCH on win32,
+// and every child here may exit on its own before teardown runs
+function kill (child) {
+  if (child.exitCode !== null) return
+  try {
+    child.kill()
+  } catch {}
+}
+
 function storage (t) {
   const dir = path.join(os.tmpdir(), 'beam-test-' + Math.random().toString(36).slice(2))
 
@@ -103,7 +112,7 @@ test(
 
     let out = ''
     child.stdout.on('data', (data) => { out += data })
-    t.teardown(() => child.kill())
+    t.teardown(() => kill(child))
 
     await sleep(5000) // no exit, so nothing here is flushed by exiting
 
@@ -116,7 +125,7 @@ test('a child stream-writes to an overlapped pipe while still running', async (t
 
   let out = ''
   child.stdout.on('data', (data) => { out += data })
-  t.teardown(() => child.kill())
+  t.teardown(() => kill(child))
 
   await sleep(5000)
 
@@ -130,7 +139,7 @@ test('a child stream-writes to an inherited file handle while still running', as
   const child = spawn(Bare.argv[0], ['-e', WRITER], { stdio: ['ignore', fd, 'pipe'] })
 
   t.teardown(() => {
-    child.kill()
+    kill(child)
     try { fs.closeSync(fd) } catch {}
     try { fs.unlinkSync(file) } catch {}
   })
@@ -219,7 +228,7 @@ test('passphrase is the only output', async (t) => {
   const testnet = await createTestnet(3, t.teardown.bind(t))
 
   const send = beam([], testnet.bootstrap)
-  t.teardown(() => send.kill())
+  t.teardown(() => kill(send))
 
   send.stdin.end('hello world\n')
   const passphrase = await until(() => send.err.match(KEYS)?.[0], 60000, 'passphrase')
@@ -235,7 +244,7 @@ test('pipes stdin to the other side', async (t) => {
   const testnet = await createTestnet(3, t.teardown.bind(t))
 
   const send = beam([], testnet.bootstrap)
-  t.teardown(() => send.kill())
+  t.teardown(() => kill(send))
   send.stdin.end('hello world\n')
 
   const passphrase = await until(() => send.err.match(KEYS)?.[0], 60000, 'passphrase')
@@ -243,7 +252,7 @@ test('pipes stdin to the other side', async (t) => {
   await sleep(1000) // let the announce settle before dialling
 
   const recv = beam([passphrase], testnet.bootstrap)
-  t.teardown(() => recv.kill())
+  t.teardown(() => kill(recv))
   recv.stdin.end()
 
   try {
@@ -279,7 +288,7 @@ test('a child dials a beam announced in-process', async (t) => {
   })
 
   const recv = beam([a.key], testnet.bootstrap)
-  t.teardown(() => recv.kill())
+  t.teardown(() => kill(recv))
   recv.stdin.end()
 
   a.write('hello world\n')
@@ -306,23 +315,43 @@ test('a child announces a beam the test process can dial', async (t) => {
   const testnet = await createTestnet(3, t.teardown.bind(t))
 
   const send = beam([], testnet.bootstrap)
-  t.teardown(() => send.kill())
+  t.teardown(() => kill(send))
   send.stdin.end('hello world\n')
 
   const passphrase = await until(() => send.err.match(KEYS)?.[0], 30000, 'passphrase')
 
   const dht = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
-  const b = new Hyperbeam(dht, passphrase)
-  b.on('error', (err) => t.comment('dial error: ' + err.message))
-  t.teardown(async () => { b.destroy(); await dht.destroy() })
+  t.teardown(() => dht.destroy())
 
-  const got = await Promise.race([
-    new Promise((resolve) => b.on('data', (data) => resolve(data.toString()))),
-    sleep(20000).then(() => null)
-  ])
+  const got = await dial(t, dht, passphrase, 30000)
 
   t.is(got && got.trim(), 'hello world', 'received what the child sent')
 })
+
+// the child prints its passphrase before its announce has landed, so a dial can
+// get there first and fail outright. keep dialling until one takes.
+async function dial (t, dht, passphrase, ms) {
+  const started = Date.now()
+
+  while (Date.now() - started < ms) {
+    const b = new Hyperbeam(dht, passphrase)
+
+    const result = await Promise.race([
+      new Promise((resolve) => b.on('data', (data) => resolve({ data: data.toString() }))),
+      new Promise((resolve) => b.on('error', (err) => resolve({ err }))),
+      sleep(ms).then(() => ({ err: new Error('no data in ' + ms + 'ms') }))
+    ])
+
+    b.destroy()
+
+    if (result.data !== undefined) return result.data
+
+    t.comment('dial failed: ' + result.err.message + ', retrying')
+    await sleep(500)
+  }
+
+  return null
+}
 
 test('rejects an invalid passphrase', async (t) => {
   const child = beam(['not-a-passphrase'])
@@ -363,7 +392,7 @@ test('--no-updates writes nothing to storage', async (t) => {
   const dir = storage(t)
 
   const send = beam(['--no-updates', '--storage', dir])
-  t.teardown(() => send.kill())
+  t.teardown(() => kill(send))
   send.stdin.end('hello world\n')
 
   await until(() => send.err.match(KEYS)?.[0], 60000, 'passphrase')
@@ -381,15 +410,15 @@ test(
     const lock = path.join(dir, 'updater.lock')
 
     const first = beam(['--storage', dir, '--update-window', '5000'])
-    t.teardown(() => first.kill())
+    t.teardown(() => kill(first))
     first.stdin.end('hello world\n')
 
     await until(() => fs.existsSync(lock), 60000, 'updater lock')
     const stamped = fs.statSync(lock).mtimeMs
-    first.kill()
+    kill(first)
 
     const second = beam(['--storage', dir])
-    t.teardown(() => second.kill())
+    t.teardown(() => kill(second))
     second.stdin.end('hello world\n')
 
     await until(() => second.err.match(KEYS)?.[0], 60000, 'passphrase')
