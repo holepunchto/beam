@@ -76,10 +76,6 @@ jobs:
 
           tar -czf out/release.tar.gz out/release
 
-      - name: Beam the release
-        timeout-minutes: 20
-        run: npx --yes hyperbeam < out/release.tar.gz
-
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
