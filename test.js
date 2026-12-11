@@ -46,6 +46,8 @@ function until (fn, ms, label) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+function noop () {}
+
 function storage (t) {
   const dir = path.join(os.tmpdir(), 'beam-test-' + Math.random().toString(36).slice(2))
 
@@ -90,20 +92,34 @@ test('two nodes connect over the testnet', async (t) => {
 
   const a = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
   const b = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
-  t.teardown(async () => { await a.destroy(); await b.destroy() })
 
   const keyPair = DHT.keyPair()
   const server = a.createServer()
+  const sockets = []
+
+  // tearing either end down resets the other, so every socket needs a handler
+  // or the reset lands as an uncaught error
   const got = new Promise((resolve) => {
-    server.on('connection', (socket) => socket.on('data', (data) => resolve(data.toString())))
+    server.on('connection', (socket) => {
+      sockets.push(socket)
+      socket.on('error', noop)
+      socket.on('data', (data) => resolve(data.toString()))
+    })
   })
 
   await server.listen(keyPair)
-  t.teardown(() => server.close())
 
   const socket = b.connect(keyPair.publicKey, { keyPair })
+  sockets.push(socket)
+  socket.on('error', noop)
   socket.write('ping')
-  t.teardown(() => socket.destroy())
+
+  t.teardown(async () => {
+    for (const s of sockets) s.destroy()
+    await server.close()
+    await a.destroy()
+    await b.destroy()
+  })
 
   t.is(await got, 'ping', 'dialled the announced key')
 })
@@ -113,10 +129,9 @@ test('hyperbeam pipes in-process', async (t) => {
 
   const dhtA = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
   const dhtB = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
-  t.teardown(async () => { await dhtA.destroy(); await dhtB.destroy() })
 
   const a = new Hyperbeam(dhtA)
-  t.teardown(() => a.destroy())
+  a.on('error', noop)
 
   const got = new Promise((resolve) => a.on('data', (data) => resolve(data.toString())))
 
@@ -126,7 +141,14 @@ test('hyperbeam pipes in-process', async (t) => {
   })
 
   const b = new Hyperbeam(dhtB, a.key)
-  t.teardown(() => b.destroy())
+  b.on('error', noop)
+
+  t.teardown(async () => {
+    b.destroy()
+    a.destroy()
+    await dhtA.destroy()
+    await dhtB.destroy()
+  })
 
   b.write('ping')
 
