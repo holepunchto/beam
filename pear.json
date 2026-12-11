@@ -1,0 +1,11 @@
+{
+  "multisig": {
+    "publicKeys": [
+      "agzuzhu3xb78q4zyqaixjdaybr3ymgomrngxeaiiq7ciooyp8mgo",
+      "u89ir485kwi9t3r6w1wcwm7y5k4k4j5u9y9kaafz1d5spbxzypro",
+      "8pkpfikwx33qdsopkkyw9mzxxjmgk8188ciwz5qpdozuwx8du1eo"
+    ],
+    "namespace": "holepunchto/beam$h1xnabhitq7onaptuxdmyayte1rqr6atrqxr3wm4atkafsnfmxsy",
+    "quorum": 1
+  }
+}
