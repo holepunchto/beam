@@ -3,6 +3,7 @@ const { spawn } = require('bare-subprocess')
 const createTestnet = require('hyperdht/testnet')
 const DHT = require('hyperdht')
 const Hyperbeam = require('hyperbeam')
+const { isWindows } = require('which-runtime')
 const process = require('process')
 const fs = require('bare-fs')
 const os = require('bare-os')
@@ -12,12 +13,17 @@ const pkg = require('./package.json')
 const KEY = /^[ybndrfg8ejkmcpqxot1uwisza345h769]{52}$/ // z32
 const KEYS = /[ybndrfg8ejkmcpqxot1uwisza345h769]{52}/
 
+// a child's stream writes to a plain pipe never reach us on win32; an
+// overlapped pipe (UV_NONBLOCK_PIPE) is the Windows equivalent of a pipe you
+// can actually read from while the child is still alive
+const STDIO = isWindows ? 'overlapped' : 'pipe'
+
 function beam (args = [], bootstrap = null) {
   const env = { ...process.env }
 
   if (bootstrap) env.BEAM_BOOTSTRAP = bootstrap[0].host + ':' + bootstrap[0].port
 
-  const child = spawn(Bare.argv[0], ['bin.js', ...args], { stdio: 'pipe', env })
+  const child = spawn(Bare.argv[0], ['bin.js', ...args], { stdio: STDIO, env })
 
   child.out = ''
   child.err = ''
@@ -87,20 +93,58 @@ test('the bootstrap address reaches a child process', async (t) => {
   t.is(out.trim(), env.BEAM_BOOTSTRAP, 'child sees BEAM_BOOTSTRAP')
 })
 
-test('a child stream-writes to stdout while still running', async (t) => {
-  const child = spawn(
-    Bare.argv[0],
-    ['-e', 'require("process").stdout.write("ping"); setInterval(() => {}, 1000)'],
-    { stdio: 'pipe' }
-  )
+const WRITER = 'require("process").stdout.write("ping"); setInterval(() => {}, 1000)'
+
+test(
+  'a child stream-writes to a plain pipe while still running',
+  { skip: isWindows && 'known broken on win32, which is why STDIO is overlapped' },
+  async (t) => {
+    const child = spawn(Bare.argv[0], ['-e', WRITER], { stdio: 'pipe' })
+
+    let out = ''
+    child.stdout.on('data', (data) => { out += data })
+    t.teardown(() => child.kill())
+
+    await sleep(5000) // no exit, so nothing here is flushed by exiting
+
+    t.is(out, 'ping', 'a stream write reaches the parent before the child exits')
+  }
+)
+
+test('a child stream-writes to an overlapped pipe while still running', async (t) => {
+  const child = spawn(Bare.argv[0], ['-e', WRITER], { stdio: 'overlapped' })
 
   let out = ''
   child.stdout.on('data', (data) => { out += data })
   t.teardown(() => child.kill())
 
-  await sleep(5000) // no exit, so nothing here is flushed by exiting
+  await sleep(5000)
 
-  t.is(out, 'ping', 'a stream write reaches the parent before the child exits')
+  t.is(out, 'ping', 'a stream write reaches the parent over an overlapped pipe')
+})
+
+test('a child stream-writes to an inherited file handle while still running', async (t) => {
+  const file = path.join(os.tmpdir(), 'beam-stdout-' + Math.random().toString(36).slice(2))
+  const fd = fs.openSync(file, 'w')
+
+  const child = spawn(Bare.argv[0], ['-e', WRITER], { stdio: ['ignore', fd, 'pipe'] })
+
+  t.teardown(() => {
+    child.kill()
+    try { fs.closeSync(fd) } catch {}
+    try { fs.unlinkSync(file) } catch {}
+  })
+
+  await sleep(5000)
+
+  let contents = ''
+  try {
+    contents = fs.readFileSync(file, 'utf8')
+  } catch (err) {
+    t.comment('read failed: ' + err.message) // redirected output is the real-world case
+  }
+
+  t.is(contents, 'ping', 'a stream write reaches a redirected file before the child exits')
 })
 
 test('two nodes connect over the testnet', async (t) => {
