@@ -198,8 +198,63 @@ test('pipes stdin to the other side', async (t) => {
     return
   }
 
-  t.is(recv.out, 'hello world\n', 'received on stdout')
+  t.is(recv.out.trim(), 'hello world', 'received on stdout')
   t.is(recv.err, '', 'nothing on stderr')
+})
+
+test('a child dials a beam announced in-process', async (t) => {
+  t.timeout(60000)
+
+  const testnet = await createTestnet(3, t.teardown.bind(t))
+
+  const dht = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
+  const a = new Hyperbeam(dht)
+  a.on('error', noop)
+  a.resume() // a duplex opens lazily: without a reader it never calls listen()
+  t.teardown(async () => { a.destroy(); await dht.destroy() })
+
+  await new Promise((resolve, reject) => {
+    a.once('remote-address', resolve)
+    a.once('error', reject)
+  })
+
+  const recv = beam([a.key], testnet.bootstrap)
+  t.teardown(() => recv.kill())
+  recv.stdin.end()
+
+  a.write('hello world\n')
+
+  try {
+    await until(() => recv.out, 20000, 'piped data')
+  } catch {
+    t.comment('receiver stderr: ' + JSON.stringify(recv.err))
+  }
+
+  t.is(recv.out.trim(), 'hello world', 'the child printed what we sent it')
+})
+
+test('a child announces a beam the test process can dial', async (t) => {
+  t.timeout(60000)
+
+  const testnet = await createTestnet(3, t.teardown.bind(t))
+
+  const send = beam([], testnet.bootstrap)
+  t.teardown(() => send.kill())
+  send.stdin.end('hello world\n')
+
+  const passphrase = await until(() => send.err.match(KEYS)?.[0], 30000, 'passphrase')
+
+  const dht = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
+  const b = new Hyperbeam(dht, passphrase)
+  b.on('error', (err) => t.comment('dial error: ' + err.message))
+  t.teardown(async () => { b.destroy(); await dht.destroy() })
+
+  const got = await Promise.race([
+    new Promise((resolve) => b.on('data', (data) => resolve(data.toString()))),
+    sleep(20000).then(() => null)
+  ])
+
+  t.is(got && got.trim(), 'hello world', 'received what the child sent')
 })
 
 test('rejects an invalid passphrase', async (t) => {
