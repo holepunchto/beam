@@ -1,0 +1,70 @@
+{
+  "name": "beam",
+  "version": "1.0.0",
+  "description": "A 1-1 end-to-end encrypted internet pipe",
+  "main": "bin.js",
+  "bin": {
+    "beam": "./bin.js"
+  },
+  "upgrade": "pear://beamuumxphx9zehmuu4j9sd5f4emdprjzdf3iqeq94yzetijbuso",
+  "type": "commonjs",
+  "imports": {
+    "process": {
+      "bare": "bare-process",
+      "default": "process"
+    }
+  },
+  "scripts": {
+    "start": "bare bin.js --no-updates",
+    "test": "brittle-bare test.js",
+    "make": "node scripts/make.js",
+    "make:darwin-arm64": "bare-build --name beam --standalone --host darwin-arm64 --out ./out/darwin-arm64 bin.js",
+    "make:darwin-x64": "bare-build --name beam --standalone --host darwin-x64 --out ./out/darwin-x64 bin.js",
+    "make:linux-arm64": "bare-build --name beam --standalone --host linux-arm64 --out ./out/linux-arm64 bin.js",
+    "make:linux-x64": "bare-build --name beam --standalone --host linux-x64 --out ./out/linux-x64 bin.js",
+    "make:win32-arm64": "bare-build --name beam --standalone --host win32-arm64 --out ./out/win32-arm64 bin.js",
+    "make:win32-x64": "bare-build --name beam --standalone --host win32-x64 --out ./out/win32-x64 bin.js"
+  },
+  "dependencies": {
+    "bare-console": "^6.2.0",
+    "bare-daemon": "^1.2.6",
+    "bare-file-logger": "^1.2.3",
+    "bare-fs": "^4.8.8",
+    "bare-os": "^3.9.4",
+    "bare-path": "^3.1.3",
+    "bare-process": "^4.5.0",
+    "bare-storage": "^1.1.1",
+    "corestore": "^7.16.1",
+    "fs-native-extensions": "^1.6.0",
+    "hyperbeam": "^4.0.1",
+    "hypercore-id-encoding": "^1.3.0",
+    "hyperdht": "^6.20.5",
+    "hyperswarm": "^4.17.2",
+    "paparam": "^1.15.0",
+    "pear-runtime": "^1.4.0",
+    "ready-resource": "^1.2.0",
+    "which-runtime": "^1.4.0"
+  },
+  "devDependencies": {
+    "bare-build": "^1.0.2",
+    "bare-subprocess": "^5.0.3",
+    "brittle": "^4.6.0"
+  },
+  "files": [
+    "bin.js",
+    "app.js",
+    "pear.json",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/holepunchto/beam.git"
+  },
+  "author": "Holepunch",
+  "license": "Apache-2.0",
+  "bugs": {
+    "url": "https://github.com/holepunchto/beam/issues"
+  },
+  "homepage": "https://github.com/holepunchto/beam"
+}
