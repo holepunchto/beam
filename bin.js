@@ -105,7 +105,14 @@ function pipe () {
     }
   }
 
-  const dht = new DHT({ ephemeral: true })
+  const opts = { ephemeral: true }
+
+  if (process.env.BEAM_BOOTSTRAP) {
+    const [host, port] = process.env.BEAM_BOOTSTRAP.split(':')
+    opts.bootstrap = [{ host, port: Number(port) }]
+  }
+
+  const dht = new DHT(opts)
   const beam = new Hyperbeam(dht, passphrase, { announce: !!program.flags.restart })
 
   beam.on('close', () => dht.destroy())

@@ -108,6 +108,10 @@ Updates do nothing useful from a source checkout: the updater replaces an
 executable, and under `bare bin.js` there isn't one. `npm start` passes
 `--no-updates` for that reason.
 
+`BEAM_BOOTSTRAP=host:port` points the DHT at a different bootstrap node, as
+`HYPERBEAM_BOOTSTRAP` does for `hyperbeam`. The tests use it to run both ends
+against a local testnet instead of the public DHT.
+
 `process` resolves to [`bare-process`][bare-process] under Bare and to Node's
 own `process` elsewhere, via the `imports` map in `package.json`:
 
