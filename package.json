@@ -47,6 +47,7 @@
   },
   "devDependencies": {
     "bare-build": "^1.0.2",
+    "bare-runtime": "^1.40.0",
     "bare-subprocess": "^5.0.3",
     "brittle": "^4.6.0"
   },
