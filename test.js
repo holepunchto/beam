@@ -87,6 +87,22 @@ test('the bootstrap address reaches a child process', async (t) => {
   t.is(out.trim(), env.BEAM_BOOTSTRAP, 'child sees BEAM_BOOTSTRAP')
 })
 
+test('a child stream-writes to stdout while still running', async (t) => {
+  const child = spawn(
+    Bare.argv[0],
+    ['-e', 'require("process").stdout.write("ping"); setInterval(() => {}, 1000)'],
+    { stdio: 'pipe' }
+  )
+
+  let out = ''
+  child.stdout.on('data', (data) => { out += data })
+  t.teardown(() => child.kill())
+
+  await sleep(5000) // no exit, so nothing here is flushed by exiting
+
+  t.is(out, 'ping', 'a stream write reaches the parent before the child exits')
+})
+
 test('two nodes connect over the testnet', async (t) => {
   const testnet = await createTestnet(3, t.teardown.bind(t))
 
@@ -227,7 +243,14 @@ test('a child dials a beam announced in-process', async (t) => {
   try {
     await until(() => recv.out, 20000, 'piped data')
   } catch {
+    // nothing yet: end our side so the child ends too, and see whether its
+    // stdout was merely unflushed or whether it never received anything
     t.comment('receiver stderr: ' + JSON.stringify(recv.err))
+    t.comment('ending our side to make the child exit')
+    a.end()
+    const code = await Promise.race([recv.exited, sleep(15000).then(() => 'no exit')])
+    t.comment('child exit: ' + code)
+    t.comment('child stdout after exit: ' + JSON.stringify(recv.out))
   }
 
   t.is(recv.out.trim(), 'hello world', 'the child printed what we sent it')
