@@ -1,6 +1,8 @@
 const test = require('brittle')
 const { spawn } = require('bare-subprocess')
 const createTestnet = require('hyperdht/testnet')
+const DHT = require('hyperdht')
+const Hyperbeam = require('hyperbeam')
 const process = require('process')
 const fs = require('bare-fs')
 const os = require('bare-os')
@@ -63,6 +65,74 @@ function storage (t) {
   return dir
 }
 
+function address (bootstrap) {
+  return bootstrap[0].host + ':' + bootstrap[0].port
+}
+
+test('the bootstrap address reaches a child process', async (t) => {
+  const testnet = await createTestnet(3, t.teardown.bind(t))
+  const env = { ...process.env, BEAM_BOOTSTRAP: address(testnet.bootstrap) }
+
+  const probe = spawn(Bare.argv[0], ['-e', 'console.log(require("process").env.BEAM_BOOTSTRAP)'], {
+    stdio: 'pipe',
+    env
+  })
+
+  let out = ''
+  probe.stdout.on('data', (data) => { out += data })
+  await new Promise((resolve) => probe.on('exit', resolve))
+
+  t.is(out.trim(), env.BEAM_BOOTSTRAP, 'child sees BEAM_BOOTSTRAP')
+})
+
+test('two nodes connect over the testnet', async (t) => {
+  const testnet = await createTestnet(3, t.teardown.bind(t))
+
+  const a = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
+  const b = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
+  t.teardown(async () => { await a.destroy(); await b.destroy() })
+
+  const keyPair = DHT.keyPair()
+  const server = a.createServer()
+  const got = new Promise((resolve) => {
+    server.on('connection', (socket) => socket.on('data', (data) => resolve(data.toString())))
+  })
+
+  await server.listen(keyPair)
+  t.teardown(() => server.close())
+
+  const socket = b.connect(keyPair.publicKey, { keyPair })
+  socket.write('ping')
+  t.teardown(() => socket.destroy())
+
+  t.is(await got, 'ping', 'dialled the announced key')
+})
+
+test('hyperbeam pipes in-process', async (t) => {
+  const testnet = await createTestnet(3, t.teardown.bind(t))
+
+  const dhtA = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
+  const dhtB = new DHT({ ephemeral: true, bootstrap: testnet.bootstrap })
+  t.teardown(async () => { await dhtA.destroy(); await dhtB.destroy() })
+
+  const a = new Hyperbeam(dhtA)
+  t.teardown(() => a.destroy())
+
+  const got = new Promise((resolve) => a.on('data', (data) => resolve(data.toString())))
+
+  await new Promise((resolve, reject) => {
+    a.once('remote-address', resolve)
+    a.once('error', reject)
+  })
+
+  const b = new Hyperbeam(dhtB, a.key)
+  t.teardown(() => b.destroy())
+
+  b.write('ping')
+
+  t.is(await got, 'ping', 'piped between two beams')
+})
+
 test('passphrase is the only output', async (t) => {
   const testnet = await createTestnet(3, t.teardown.bind(t))
 
@@ -97,7 +167,12 @@ test('pipes stdin to the other side', async (t) => {
   try {
     await until(() => recv.out, 60000, 'piped data')
   } catch (err) {
-    t.fail(err.message + ' (receiver stderr: ' + JSON.stringify(recv.err) + ')')
+    t.comment('bootstrap: ' + address(testnet.bootstrap))
+    t.comment('sender stderr: ' + JSON.stringify(send.err))
+    t.comment('receiver stderr: ' + JSON.stringify(recv.err))
+    t.comment('receiver stdout: ' + JSON.stringify(recv.out))
+    t.comment('sender exited: ' + send.exitCode + ' receiver exited: ' + recv.exitCode)
+    t.fail(err.message)
     return
   }
 
